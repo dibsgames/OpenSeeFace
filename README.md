@@ -1,3 +1,5 @@
+> **Game profile for dibsgames** — Follow [GAME_PROFILE.md](GAME_PROFILE.md) on this branch. The upstream installation and demo instructions below apply to the original project and may bypass the local protections.
+
 ![OSF.png](https://raw.githubusercontent.com/emilianavt/OpenSeeFace/master/Images/OSF.png)
 
 # Overview

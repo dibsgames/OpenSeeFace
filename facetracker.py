@@ -8,20 +8,13 @@ import gc
 parser = argparse.ArgumentParser(formatter_class=argparse.ArgumentDefaultsHelpFormatter)
 parser.add_argument("-i", "--ip", help="Set IP address for sending tracking data", default="127.0.0.1")
 parser.add_argument("-p", "--port", type=int, help="Set port for sending tracking data", default=11573)
-if os.name == 'nt':
-    parser.add_argument("-l", "--list-cameras", type=int, help="Set this to 1 to list the available cameras and quit, set this to 2 or higher to output only the names", default=0)
-    parser.add_argument("-a", "--list-dcaps", type=int, help="Set this to -1 to list all cameras and their available capabilities, set this to a camera id to list that camera's capabilities", default=None)
-    parser.add_argument("-W", "--width", type=int, help="Set camera and raw RGB width", default=640)
-    parser.add_argument("-H", "--height", type=int, help="Set camera and raw RGB height", default=360)
-    parser.add_argument("-D", "--dcap", type=int, help="Set which device capability line to use or -1 to use the default camera settings (FPS still need to be set separately)", default=None)
-    parser.add_argument("-B", "--blackmagic", type=int, help="When set to 1, special support for Blackmagic devices is enabled", default=0)
-else:
-    parser.add_argument("-W", "--width", type=int, help="Set raw RGB width", default=640)
-    parser.add_argument("-H", "--height", type=int, help="Set raw RGB height", default=360)
+parser.add_argument("-W", "--width", type=int, default=640)
+parser.add_argument("-H", "--height", type=int, default=360)
+parser.add_argument("--allow-camera", action="store_true", help="Permit this camera session after consent")
 if sys.platform == 'linux':
     parser.add_argument("--dformat", type=str, help="Set which device format to use (MJPG, YUYV, RGB3, ...)", default=None)
 parser.add_argument("-F", "--fps", type=int, help="Set camera frames per second", default=24)
-parser.add_argument("-c", "--capture", help="Set camera ID (0, 1...) or video file", default="0")
+parser.add_argument("-c", "--capture", help="Local camera index", default="0")
 parser.add_argument("-M", "--mirror-input", action="store_true", help="Process a mirror image of the input video")
 parser.add_argument("-m", "--max-threads", type=int, help="Set the maximum number of threads", default=1)
 parser.add_argument("-t", "--threshold", type=float, help="Set minimum confidence threshold for face tracking", default=None)
@@ -49,80 +42,19 @@ parser.add_argument("--face-id-offset", type=int, help="When set, this offset is
 parser.add_argument("--repeat-video", type=int, help="When set to 1 and a video file was specified with -c, the tracker will loop the video until interrupted", default=0)
 parser.add_argument("--dump-points", type=str, help="When set to a filename, the current face 3D points are made symmetric and dumped to the given file when quitting the visualization with the \"q\" key", default="")
 parser.add_argument("--benchmark", type=int, help="When set to 1, the different tracking models are benchmarked, starting with the best and ending with the fastest and with gaze tracking disabled for models with negative IDs", default=0)
-if os.name == 'nt':
-    parser.add_argument("--use-dshowcapture", type=int, help="When set to 1, libdshowcapture will be used for video input instead of OpenCV", default=1)
-    parser.add_argument("--blackmagic-options", type=str, help="When set, this additional option string is passed to the blackmagic capture library", default=None)
-    parser.add_argument("--priority", type=int, help="When set, the process priority will be changed", default=None, choices=[0, 1, 2, 3, 4, 5])
+from game_security import check_args, checked_bytes, MODELS, REVIEWED
 args = parser.parse_args()
+try:
+    check_args(args)
+except ValueError as error:
+    parser.error(str(error))
+args.silent = 1
+# Fail before accessing the camera. The parser also verifies the exact bytes it consumes.
+for asset in REVIEWED:
+    if asset != "benchmark.bin":
+        checked_bytes(MODELS / asset)
 
 os.environ["OMP_NUM_THREADS"] = str(args.max_threads)
-
-class OutputLog(object):
-    def __init__(self, fh, output):
-        self.fh = fh
-        self.output = output
-    def write(self, buf):
-        if self.fh is not None:
-            self.fh.write(buf)
-        self.output.write(buf)
-        self.flush()
-    def flush(self):
-        if self.fh is not None:
-            self.fh.flush()
-        self.output.flush()
-output_logfile = None
-if args.log_output != "":
-    output_logfile = open(args.log_output, "w")
-sys.stdout = OutputLog(output_logfile, sys.stdout)
-sys.stderr = OutputLog(output_logfile, sys.stderr)
-
-if os.name == 'nt':
-    import dshowcapture
-    if args.blackmagic == 1:
-        dshowcapture.set_bm_enabled(True)
-    if args.blackmagic_options is not None:
-        dshowcapture.set_options(args.blackmagic_options)
-    if args.priority is not None:
-        import psutil
-        classes = [psutil.IDLE_PRIORITY_CLASS, psutil.BELOW_NORMAL_PRIORITY_CLASS, psutil.NORMAL_PRIORITY_CLASS, psutil.ABOVE_NORMAL_PRIORITY_CLASS, psutil.HIGH_PRIORITY_CLASS, psutil.REALTIME_PRIORITY_CLASS]
-        p = psutil.Process(os.getpid())
-        p.nice(classes[args.priority])
-
-if os.name == 'nt' and (args.list_cameras > 0 or args.list_dcaps is not None):
-    cap = dshowcapture.DShowCapture()
-    info = cap.get_info()
-    unit = 10000000.;
-    if args.list_dcaps is not None:
-        formats = {0: "Any", 1: "Unknown", 100: "ARGB", 101: "XRGB", 200: "I420", 201: "NV12", 202: "YV12", 203: "Y800", 300: "YVYU", 301: "YUY2", 302: "UYVY", 303: "HDYC (Unsupported)", 400: "MJPEG", 401: "H264" }
-        for cam in info:
-            if args.list_dcaps == -1:
-                type = ""
-                if cam['type'] == "Blackmagic":
-                    type = "Blackmagic: "
-                print(f"{cam['index']}: {type}{cam['name']}")
-            if args.list_dcaps != -1 and args.list_dcaps != cam['index']:
-                continue
-            for caps in cam['caps']:
-                format = caps['format']
-                if caps['format'] in formats:
-                    format = formats[caps['format']]
-                if caps['minCX'] == caps['maxCX'] and caps['minCY'] == caps['maxCY']:
-                    print(f"    {caps['id']}: Resolution: {caps['minCX']}x{caps['minCY']} FPS: {unit/caps['maxInterval']:.3f}-{unit/caps['minInterval']:.3f} Format: {format}")
-                else:
-                    print(f"    {caps['id']}: Resolution: {caps['minCX']}x{caps['minCY']}-{caps['maxCX']}x{caps['maxCY']} FPS: {unit/caps['maxInterval']:.3f}-{unit/caps['minInterval']:.3f} Format: {format}")
-    else:
-        if args.list_cameras == 1:
-            print("Available cameras:")
-        for cam in info:
-            type = ""
-            if cam['type'] == "Blackmagic":
-                type = "Blackmagic: "
-            if args.list_cameras == 1:
-                print(f"{cam['index']}: {type}{cam['name']}")
-            else:
-                print(f"{type}{cam['name']}")
-    cap.destroy_capture()
-    sys.exit(0)
 
 import numpy as np
 import time
@@ -130,12 +62,12 @@ import cv2
 import socket
 import struct
 import json
-from input_reader import InputReader, VideoReader, DShowCaptureReader, try_int
+from input_reader import InputReader, VideoReader, try_int
 from tracker import Tracker, get_model_base_path
 
 if args.benchmark > 0:
     model_base_path = get_model_base_path(args.model_dir)
-    im = cv2.imread(os.path.join(model_base_path, "benchmark.bin"), cv2.IMREAD_COLOR)
+    im = cv2.imdecode(np.frombuffer(checked_bytes(os.path.join(model_base_path, "benchmark.bin")), np.uint8), cv2.IMREAD_COLOR)
     results = []
     for model_type in [3, 2, 1, 0, -1, -2, -3]:
         tracker = Tracker(224, 224, threshold=0.1, max_threads=args.max_threads, max_faces=1, discard_after=0, scan_every=0, silent=True, model_type=model_type, model_dir=args.model_dir, no_gaze=(model_type == -1), detection_threshold=0.1, use_retinaface=0, max_feature_updates=900, static_model=True if args.no_3d_adapt == 1 else False)
@@ -157,15 +89,9 @@ if args.faces >= 40:
 
 fps = args.fps
 dcap = None
-use_dshowcapture_flag = False
-if os.name == 'nt':
-    dcap = args.dcap
-    use_dshowcapture_flag = True if args.use_dshowcapture == 1 else False
-    input_reader = InputReader(args.capture, args.raw_rgb, args.width, args.height, fps, use_dshowcapture=use_dshowcapture_flag, dcap=dcap)
-    if args.dcap == -1 and type(input_reader) == DShowCaptureReader:
-        fps = min(fps, input_reader.device.get_fps())
-elif sys.platform == 'linux' and args.dformat:
-    input_reader = InputReader(args.capture, args.raw_rgb, args.width, args.height, fps, dcap=args.dformat)
+if sys.platform == 'linux' and args.dformat:
+    dcap = args.dformat
+    input_reader = InputReader(args.capture, args.raw_rgb, args.width, args.height, fps, dcap=dcap)
 else:
     input_reader = InputReader(args.capture, args.raw_rgb, args.width, args.height, fps)
 if type(input_reader.reader) == VideoReader:
@@ -211,7 +137,7 @@ try:
     source_name = input_reader.name
     while repeat or input_reader.is_open():
         if not input_reader.is_open() or need_reinit == 1:
-            input_reader = InputReader(args.capture, args.raw_rgb, args.width, args.height, fps, use_dshowcapture=use_dshowcapture_flag, dcap=dcap)
+            input_reader = InputReader(args.capture, args.raw_rgb, args.width, args.height, fps, dcap=dcap)
             if input_reader.name != source_name:
                 print(f"Failed to reinitialize camera and got {input_reader.name} instead of {source_name}.")
                 sys.exit(1)

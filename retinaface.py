@@ -2,6 +2,7 @@ import sys
 import numpy as np
 import cv2
 import onnxruntime
+from game_security import checked_bytes
 import time
 import queue
 import threading
@@ -66,11 +67,10 @@ class RetinaFaceDetector():
         options.execution_mode = onnxruntime.ExecutionMode.ORT_SEQUENTIAL
         options.graph_optimization_level = onnxruntime.GraphOptimizationLevel.ORT_ENABLE_ALL
         options.log_severity_level = 3
-        providersList = onnxruntime.capi._pybind_state.get_available_providers()
-        self.session = onnxruntime.InferenceSession(model_path, sess_options=options, providers=providersList)
+        providersList = ["CPUExecutionProvider"]
+        self.session = onnxruntime.InferenceSession(checked_bytes(model_path), sess_options=options, providers=providersList)
         self.res_w, self.res_h = res
-        with open(json_path, "r") as prior_file:
-            self.priorbox = np.array(json.loads(prior_file.read()))
+        self.priorbox = np.array(json.loads(checked_bytes(json_path)))
         self.min_conf = min_conf
         self.nms_threshold = nms_threshold
         self.top_k = top_k

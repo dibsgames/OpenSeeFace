@@ -3,6 +3,7 @@ import numpy as np
 import math
 import cv2
 import onnxruntime
+from game_security import checked_bytes
 import time
 import queue
 import threading
@@ -529,10 +530,10 @@ class Tracker():
 
         # OTR 1.9 and later requires specifying providers
         # explicitly as an argument in InferenceSession()
-        providersList = onnxruntime.capi._pybind_state.get_available_providers()
+        providersList = ["CPUExecutionProvider"]
 
         # Single face instance with multiple threads
-        self.session = onnxruntime.InferenceSession(os.path.join(model_base_path, model), sess_options=options, providers=providersList)
+        self.session = onnxruntime.InferenceSession(checked_bytes(os.path.join(model_base_path, model)), sess_options=options, providers=providersList)
 
         # Multiple faces with single threads
         self.sessions = []
@@ -548,7 +549,7 @@ class Tracker():
                 options.intra_op_num_threads += 1
             options.execution_mode = onnxruntime.ExecutionMode.ORT_SEQUENTIAL
             options.graph_optimization_level = onnxruntime.GraphOptimizationLevel.ORT_ENABLE_ALL
-            self.sessions.append(onnxruntime.InferenceSession(os.path.join(model_base_path, model), sess_options=options, providers=providersList))
+            self.sessions.append(onnxruntime.InferenceSession(checked_bytes(os.path.join(model_base_path, model)), sess_options=options, providers=providersList))
         self.input_name = self.session.get_inputs()[0].name
 
         options = onnxruntime.SessionOptions()
@@ -557,9 +558,9 @@ class Tracker():
         options.execution_mode = onnxruntime.ExecutionMode.ORT_SEQUENTIAL
         options.graph_optimization_level = onnxruntime.GraphOptimizationLevel.ORT_ENABLE_ALL
         options.log_severity_level = 3
-        self.gaze_model = onnxruntime.InferenceSession(os.path.join(model_base_path, "mnv3_gaze32_split_opt.onnx"), sess_options=options, providers=providersList)
+        self.gaze_model = onnxruntime.InferenceSession(checked_bytes(os.path.join(model_base_path, "mnv3_gaze32_split_opt.onnx")), sess_options=options, providers=providersList)
 
-        self.detection = onnxruntime.InferenceSession(os.path.join(model_base_path, "mnv3_detection_opt.onnx"), sess_options=options, providers=providersList)
+        self.detection = onnxruntime.InferenceSession(checked_bytes(os.path.join(model_base_path, "mnv3_detection_opt.onnx")), sess_options=options, providers=providersList)
         self.faces = []
 
         # Image normalization constants
